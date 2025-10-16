@@ -1,5 +1,5 @@
-.venv
-stt_model
-temp
-videos
+.venv/
+stt_model/
+temp/
+videos/
 out.mp4
