@@ -198,7 +198,14 @@ def assemble_short(prompt: str, temp_dir: str = "temp") -> None:
         try:
             print("Decoding system info, try " + str(tries))
             system_info_temp = json.loads(local_gpt_generate_system_info(text))
+            # checking keys
+            print(system_info_temp['gender'])
+            print(system_info_temp['story_name'])
+            print(system_info_temp['short_description'])
+            print(system_info_temp['hashtags'])
         except json.decoder.JSONDecodeError:
+            tries = tries + 1
+        except KeyError:
             tries = tries + 1
         else:
             system_info = system_info_temp
@@ -220,8 +227,8 @@ def assemble_short(prompt: str, temp_dir: str = "temp") -> None:
     subs = create_subtitle_clips(chunks, TARGET_WIDTH, TARGET_HEIGHT)
 
     video_with_subs = CompositeVideoClip([bg, *subs]).with_duration(duration)
-    out_path = "./out/" + system_info['story_name'] + ".mp4"
-    out_path_sys = "./out/" + system_info['story_name'] + ".txt"
+    out_path = f"./out/{system_info['story_name']}.mp4"
+    out_path_sys = f"./out/{system_info['story_name']}.txt"
     with open(out_path_sys, "w") as file:
         file.write("Name: " + system_info['story_name'] + "\n")
         file.write("Description: " + system_info['short_description']  + "\n")
