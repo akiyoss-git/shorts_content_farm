@@ -1,0 +1,1 @@
+python311 shortsCreator.py --prompt "Create a reddit post about ungrateful husband, divorce, mental abuse and parents that saying everything is good an he is a miracle. It should be ONLY text without backstory or character introduction" --out out.mp4

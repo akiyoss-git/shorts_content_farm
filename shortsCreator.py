@@ -24,16 +24,17 @@ youtube_shorts_generator.py
 import argparse
 import os
 import random
+import json
 from typing import List
 import numpy as np
 import requests
 from moviepy import (AudioFileClip, CompositeVideoClip, TextClip,
                             VideoFileClip, concatenate_videoclips, concatenate_audioclips)
-import asyncio
-import edge_tts
 import wave
 import json
 from vosk import Model, KaldiRecognizer
+from gradio_client import Client, handle_file
+
 
 # ---------------------- Настройки ----------------------
 LOCAL_GPT_API_URL = "http://localhost:1234/v1/chat/completions"
@@ -43,13 +44,13 @@ TARGET_HEIGHT = 1920
 MAX_DURATION_SECONDS = 120
 # -------------------------------------------------------
 
-def local_gpt_generate(prompt: str, max_tokens: int = 300) -> str:
+def local_gpt_generate(prompt: str, max_tokens: int = 3000) -> str:
     """Генерирует текст с локальной GPT-OSS по API."""
     try:
         payload = {
             "model": "openai/gpt-oss-20b",
             "messages": [
-                {"role": "system", "content": "You are a helpful assistant for generating YouTube Shorts narration in Russian."},
+                {"role": "system", "content": "You are a helpful assistant for generating Reddit posts in English. Your responce should ONLY include text of story."},
                 {"role": "user", "content": prompt}
             ],
             "temperature": 0.8,
@@ -62,16 +63,52 @@ def local_gpt_generate(prompt: str, max_tokens: int = 300) -> str:
         return data["choices"][0]["message"]["content"].strip()
     except Exception as e:
         print(f"GPT API error: {e}")
-        return "Вот короткий мотивационный текст: Делай сегодня то, что другие откладывают на завтра."
+        raise ValueError(e)
+    
+def local_gpt_generate_system_info(prompt: str, max_tokens: int = 3000) -> str:
+    """Генерирует текст с локальной GPT-OSS по API."""
+    try:
+        payload = {
+            "model": "openai/gpt-oss-20b",
+            "messages": [
+                {"role": "system", "content": "I will send you a story. You MUST responce with information : Gender of voiceover (male or female), story name, short description, 3 hashtags. Information MUST be json that i can use in code. Information MUST NOT BE MARKDOWN"},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": 0.8,
+            "max_tokens": max_tokens,
+            "stream": False
+        }
+        resp = requests.post(LOCAL_GPT_API_URL, json=payload, timeout=60)
+        resp.raise_for_status()
+        data = resp.json()
+        return data["choices"][0]["message"]["content"].strip()
+    except Exception as e:
+        print(f"GPT API error: {e}")
+        raise ValueError(e)
 
-def tts_save_edge(text: str, out_path: str, voice: str = "ru-RU-DariyaNeural") -> None:
-    """Сохраняет аудио через edge-tts (MP3)."""
-    async def _run():
-        communicate = edge_tts.Communicate(text, voice)
-        await communicate.save(out_path)
-    asyncio.run(_run())
-    if not os.path.exists(out_path):
-        raise RuntimeError(f"TTS audio не был создан: {out_path}")
+# --- заменённый участок ---
+def tts_save_fish(text: str, gender: str = "male"):
+    voice_file_name = "./voices/" + gender
+    if gender != "male" and gender != "female":
+        raise FileNotFoundError(f"Нет подходящего голоса")
+    client = Client("http://127.0.0.1:7860/")
+    result = client.predict(
+			text,
+            reference_id="Hello!!",
+            reference_audio=handle_file('./temp/speech.wav'),
+			max_new_tokens=0,
+			chunk_length=300,
+			top_p=0.8,
+			repetition_penalty=1.1,
+			temperature=0.8,
+			seed=0,
+			use_memory_cache="on",
+			api_name="/partial"
+	)
+    if result[1] is not None:
+        raise SystemError("TTS set something wrong")
+    return result[0]
+
 
 def pick_background_video(videos_dir: str, target_duration: float) -> VideoFileClip:
     files = [os.path.join(videos_dir, f) for f in os.listdir(videos_dir)
@@ -104,7 +141,7 @@ def generate_srt_from_audio(audio_path: str) -> list:
     с использованием Vosk (офлайн ASR)
     """
     # путь к модели Vosk для русского (скачать заранее, например "model")
-    model_path = "stt_model/vosk-model-small-ru-0.22"
+    model_path = "stt_model/vosk-model-small-en-us-0.15"
     if not os.path.exists(model_path):
         raise FileNotFoundError(
             f"Модель Vosk не найдена: {model_path}. Скачайте её с https://alphacephei.com/vosk/models"
@@ -140,26 +177,36 @@ def create_subtitle_clips(subtitles, w, h) -> List[TextClip]:
     clips = []
     for sub in subtitles:
         fontsize = int(w / 10)
-        txtclip = (TextClip('font.otf', sub["text"], None, fontsize, method="caption", size=(int(w*0.8), int(h)), color='white',
-                            stroke_color='black', stroke_width=3, vertical_align='center', text_align='center', margin=(50, 50)) 
+        # TODO сделать текст центрированным
+        txtclip = (TextClip('font.otf', sub["text"], None, fontsize, method="caption", size=(int(w), int(h)), color='white',
+                            stroke_color='black', stroke_width=3, vertical_align='center', text_align='center') 
                    .with_start(sub['start']) 
                    .with_duration(sub['end'] - sub['start']))
         clips.append(txtclip)
     return clips
 
-def assemble_short(prompt: str, out_path: str, temp_dir: str = "temp") -> None:
+def assemble_short(prompt: str, temp_dir: str = "temp") -> None:
     os.makedirs(temp_dir, exist_ok=True)
 
     print("Generating text with local GPT-OSS API...")
     text = local_gpt_generate(prompt)
+    # text = "I’m not sure if this is the right place, but I’ve hit a wall and need someone who actually cares."
     print("Generated text:\n", text)
+    system_info = None
+    tries = 0
+    while(system_info is None):
+        try:
+            print("Decoding system info, try " + str(tries))
+            system_info_temp = json.loads(local_gpt_generate_system_info(text))
+        except json.decoder.JSONDecodeError:
+            tries = tries + 1
+        else:
+            system_info = system_info_temp
+    print("System info\n", system_info)
 
-    print("Synthesizing speech (edge-tts)...")
-    audio_path = os.path.join(temp_dir, "speech.mp3")
-    tts_save_edge(text, audio_path)
-    import subprocess
-    subprocess.run(["ffmpeg", "-y", "-i", "temp/speech.mp3", "temp/speech.wav"])
-    audio = AudioFileClip("temp/speech.wav")
+    print("Synthesizing speech (Fish-Speech)...")
+    temp_audio = tts_save_fish(text, system_info['gender'])
+    audio = AudioFileClip(temp_audio)
 
     duration = min(audio.duration, MAX_DURATION_SECONDS)
     if audio.duration < duration:
@@ -169,13 +216,19 @@ def assemble_short(prompt: str, out_path: str, temp_dir: str = "temp") -> None:
     print("Picking background video...")
     bg = pick_background_video(VIDEOS_DIR, duration)
 
-    chunks = generate_srt_from_audio("temp/speech.wav")
+    chunks = generate_srt_from_audio(temp_audio)
     subs = create_subtitle_clips(chunks, TARGET_WIDTH, TARGET_HEIGHT)
 
     video_with_subs = CompositeVideoClip([bg, *subs]).with_duration(duration)
-
+    out_path = "./out/" + system_info['story_name'] + ".mp4"
+    out_path_sys = "./out/" + system_info['story_name'] + ".txt"
+    with open(out_path_sys, "w") as file:
+        file.write("Name: " + system_info['story_name'] + "\n")
+        file.write("Description: " + system_info['short_description']  + "\n")
+        file.write("Hashtags: " + " ".join(system_info['hashtags']))
+    print(f"System info saved at {out_path_sys}")
     print(f"Writing final video to {out_path} ...")
-    video_with_subs.write_videofile(out_path, fps=30, codec="libx264", audio="temp/speech.wav", threads=4, preset='medium')
+    video_with_subs.write_videofile(out_path, fps=30, codec="libx264", audio=temp_audio, threads=4, preset='medium')
     print("Done.")
 
 def main():
@@ -184,7 +237,7 @@ def main():
     parser.add_argument("--out", type=str, default="short.mp4", help="Имя выходного файла")
     parser.add_argument("--temp", type=str, default="temp", help="Папка для временных файлов")
     args = parser.parse_args()
-    assemble_short(args.prompt, args.out, args.temp)
+    assemble_short(args.prompt, args.temp)
 
 if __name__ == "__main__":
     main()
