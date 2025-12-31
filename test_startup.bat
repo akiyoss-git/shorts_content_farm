@@ -1,1 +1,1 @@
-python311 shortsCreator.py --prompt "Create a reddit post about ungrateful husband, divorce, mental abuse and parents that saying everything is good an he is a miracle. It should be ONLY text without backstory or character introduction" --out out.mp4
+python311 shortsCreator.py --prompt "woman in her late twenties is approached by her estranged father who abandoned her at sixteen for his favorite daughter's vlogging ambitions, now seeking money while claiming the favored sister has succumbed to addiction, just as he loses his job."

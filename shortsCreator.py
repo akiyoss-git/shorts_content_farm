@@ -46,12 +46,14 @@ MAX_DURATION_SECONDS = 120
 
 def local_gpt_generate(prompt: str, max_tokens: int = 3000) -> str:
     """Генерирует текст с локальной GPT-OSS по API."""
+    upd_prompt = f"Create a reddit post that MUST be titled {prompt}. DOES NOT INCLUDE TITLE. YOU MUST RESPONSE ONLY POST."
+    print(upd_prompt)
     try:
         payload = {
             "model": "openai/gpt-oss-20b",
             "messages": [
-                {"role": "system", "content": "You are a helpful assistant for generating Reddit posts in English. Your responce should ONLY include text of story."},
-                {"role": "user", "content": prompt}
+                {"role": "system", "content": "You are a helpful assistant for generating Reddit posts in English. Post MUST be less than 300 words."},
+                {"role": "user", "content": upd_prompt}
             ],
             "temperature": 0.8,
             "max_tokens": max_tokens,
@@ -66,12 +68,12 @@ def local_gpt_generate(prompt: str, max_tokens: int = 3000) -> str:
         raise ValueError(e)
     
 def local_gpt_generate_system_info(prompt: str, max_tokens: int = 3000) -> str:
-    """Генерирует текст с локальной GPT-OSS по API."""
+    """Генерирует системный текст с локальной GPT-OSS по API."""
     try:
         payload = {
             "model": "openai/gpt-oss-20b",
             "messages": [
-                {"role": "system", "content": "I will send you a story. You MUST responce with information : Gender of voiceover (male or female), story name, short description, 3 hashtags. Information MUST be json that i can use in code. Information MUST NOT BE MARKDOWN"},
+                {"role": "system", "content": "I will send you a story. You MUST responce with information : Gender of voiceover (male or female), story name, short description, 3 hashtags. Information MUST be json that i can use in code. Information MUST NOT BE MARKDOWN."},
                 {"role": "user", "content": prompt}
             ],
             "temperature": 0.8,
@@ -88,14 +90,13 @@ def local_gpt_generate_system_info(prompt: str, max_tokens: int = 3000) -> str:
 
 # --- заменённый участок ---
 def tts_save_fish(text: str, gender: str = "male"):
-    voice_file_name = "./voices/" + gender
     if gender != "male" and gender != "female":
         raise FileNotFoundError(f"Нет подходящего голоса")
     client = Client("http://127.0.0.1:7860/")
     result = client.predict(
 			text,
             reference_id="Hello!!",
-            reference_audio=handle_file('./temp/speech.wav'),
+            reference_audio=handle_file(f'./voices/{gender}.mp3'),
 			max_new_tokens=0,
 			chunk_length=300,
 			top_p=0.8,
@@ -187,7 +188,7 @@ def create_subtitle_clips(subtitles, w, h) -> List[TextClip]:
 
 def assemble_short(prompt: str, temp_dir: str = "temp") -> None:
     os.makedirs(temp_dir, exist_ok=True)
-
+    print(prompt)
     print("Generating text with local GPT-OSS API...")
     text = local_gpt_generate(prompt)
     # text = "I’m not sure if this is the right place, but I’ve hit a wall and need someone who actually cares."
@@ -197,7 +198,8 @@ def assemble_short(prompt: str, temp_dir: str = "temp") -> None:
     while(system_info is None):
         try:
             print("Decoding system info, try " + str(tries))
-            system_info_temp = json.loads(local_gpt_generate_system_info(text))
+            res = local_gpt_generate_system_info(text)
+            system_info_temp = json.loads(res)
             # checking keys
             print(system_info_temp['gender'])
             print(system_info_temp['story_name'])
@@ -205,7 +207,9 @@ def assemble_short(prompt: str, temp_dir: str = "temp") -> None:
             print(system_info_temp['hashtags'])
         except json.decoder.JSONDecodeError:
             tries = tries + 1
+            print("Invalid json:", res)
         except KeyError:
+            print("Invalid keys:", res)
             tries = tries + 1
         else:
             system_info = system_info_temp
@@ -227,15 +231,25 @@ def assemble_short(prompt: str, temp_dir: str = "temp") -> None:
     subs = create_subtitle_clips(chunks, TARGET_WIDTH, TARGET_HEIGHT)
 
     video_with_subs = CompositeVideoClip([bg, *subs]).with_duration(duration)
-    out_path = f"./out/{system_info['story_name']}.mp4"
-    out_path_sys = f"./out/{system_info['story_name']}.txt"
-    with open(out_path_sys, "w") as file:
-        file.write("Name: " + system_info['story_name'] + "\n")
-        file.write("Description: " + system_info['short_description']  + "\n")
-        file.write("Hashtags: " + " ".join(system_info['hashtags']))
-    print(f"System info saved at {out_path_sys}")
+    story_name = system_info['story_name'].replace(" ", "_").replace(":", "")
+    story_path = f"./out/{system_info['gender']}/{story_name}"
+    os.mkdir(f"{story_path}")
+    out_path = f"{story_path}/{story_name}.mp4"
+    out_path_sys = f"{story_path}/{story_name}.txt"
     print(f"Writing final video to {out_path} ...")
     video_with_subs.write_videofile(out_path, fps=30, codec="libx264", audio=temp_audio, threads=4, preset='medium')
+
+    # import unicodedata
+    with open(out_path_sys, "w") as file:
+        try:
+            file.write(f"Name: {system_info['story_name']}\n")
+            file.write(f"Description: {system_info['short_description']}\n")
+            file.write(f"Hashtags: {' '.join(system_info['hashtags'])}")
+        except UnicodeDecodeError:
+            print('КАКАЯ ТО ХУЙНЯ, ПОЕБАТЬ')
+        except UnicodeEncodeError:
+            print('КАКАЯ ТО ХУЙНЯ, ПОЕБАТЬ')
+    print(f"System info saved at {out_path_sys}")
     print("Done.")
 
 def main():
@@ -244,6 +258,7 @@ def main():
     parser.add_argument("--out", type=str, default="short.mp4", help="Имя выходного файла")
     parser.add_argument("--temp", type=str, default="temp", help="Папка для временных файлов")
     args = parser.parse_args()
+    print("ARGS", args.prompt)
     assemble_short(args.prompt, args.temp)
 
 if __name__ == "__main__":
